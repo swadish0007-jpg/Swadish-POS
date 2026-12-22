@@ -1,43 +1,36 @@
-
-name: Build Swadish POS 4.1 Direct Bluetooth
+name: Swadish POS 4.7 Android
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
-
     steps:
       - uses: actions/checkout@v5
 
       - name: Extract project
-               run: unzip -o "Swadish_Android_4.1_Direct.zip" -d SwadishAndroid
+        run: unzip -oq Swadish_Android_4.7_Final.zip -d SwadishAndroid
 
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK
-        run: |
-          SDKMANAGER="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses > /dev/null
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build APK
-        working-directory: SwadishAndroid
-        run: gradle assembleDebug
+        run: gradle -p SwadishAndroid assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
-                   name: Swadish-POS-4.1-Bluetooth-APK
+          name: Swadish-4.7-APK
           path: SwadishAndroid/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
