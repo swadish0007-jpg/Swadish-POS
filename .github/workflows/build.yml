@@ -1,59 +1,75 @@
-name: Swadish POS 5.4.2 Android
-
+name: Swadish POS 5.4.3 Android
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
-
+    paths: ['app/**', '*.gradle', '.github/workflows/build.yml', 'Swadish_POS_5.4.3_Menu_Source.zip']
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: ubuntu-24.04
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Extract Android project
+      - uses: actions/checkout@v4
+      - name: Locate source project (extracted or ZIP)
         run: |
-          unzip -oq Swadish_POS_5.4.2_Receipt_Source.zip -d SwadishAndroid
-          test -f SwadishAndroid/settings.gradle
-
-      - name: Setup Java
-        uses: actions/setup-java@v5
+          if [ -f settings.gradle ]; then
+            echo "PROJECT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            mkdir -p "$RUNNER_TEMP/swadish-source"
+            unzip -q Swadish_POS_5.4.3_Menu_Source.zip -d "$RUNNER_TEMP/swadish-source"
+            test -f "$RUNNER_TEMP/swadish-source/settings.gradle"
+            echo "PROJECT=$RUNNER_TEMP/swadish-source" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regression tests
+        run: |
+          node "$PROJECT/tests/logic.cjs"
+          node "$PROJECT/tests/final.cjs"
+          node "$PROJECT/tests/menu.cjs"
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Check Android SDK
         run: |
           if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           fi
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Run billing tests
+      - name: Build debug APK for isolated testing
+        run: gradle -p "$PROJECT" --no-daemon :app:assembleDebug
+      - name: Build signed upgrade only if original signing secrets are configured
+        env:
+          KEYSTORE_B64: ${{ secrets.SWADISH_KEYSTORE_B64 }}
+          SWADISH_STORE_PASSWORD: ${{ secrets.SWADISH_STORE_PASSWORD }}
+          SWADISH_KEY_ALIAS: ${{ secrets.SWADISH_KEY_ALIAS }}
+          SWADISH_KEY_PASSWORD: ${{ secrets.SWADISH_KEY_PASSWORD }}
         run: |
-          cd SwadishAndroid
-          node tests/logic.cjs
-          node tests/final.cjs
-
-      - name: Build Android APK
-        run: |
-          cd SwadishAndroid
-          gradle --no-daemon clean assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "No original keystore provided; debug APK is a separate Swadish POS TEST app."
+            exit 0
+          fi
+          umask 077
+          export SWADISH_KEYSTORE="$RUNNER_TEMP/swadish-original.jks"
+          trap 'rm -f "$SWADISH_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$SWADISH_KEYSTORE"
+          gradle -p "$PROJECT" --no-daemon :app:assembleRelease
+          APK="$PROJECT/app/build/outputs/apk/release/app-release.apk"
+          CERT=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK")
+          printf '%s\n' "$CERT"
+          printf '%s\n' "$CERT" | grep -qi '37b208388ff1c03db71f643a9343675708a4bcdca31ec2704775afa7081be19f' || { echo "Signing certificate does not match supplied 5.0 APK. Refusing upgrade artifact."; exit 1; }
+      - uses: actions/upload-artifact@v4
         with:
-          name: Swadish-POS-5.4.2-TEST
-          path: SwadishAndroid/app/build/outputs/apk/debug/app-debug.apk
+          name: Swadish-5.4.3-debug-TEST-ONLY
+          path: ${{ env.PROJECT }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Swadish-5.4.3-release-signed-if-configured
+          path: ${{ env.PROJECT }}/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: ignore
