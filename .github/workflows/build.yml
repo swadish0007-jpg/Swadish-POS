@@ -1,10 +1,9 @@
-
-name: Swadish POS 5.4 Android
+name: Swadish POS 5.4.2 Android
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+  push:
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -14,12 +13,16 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - uses: actions/checkout@v5
+      - name: Checkout repository
+        uses: actions/checkout@v5
 
-      - name: Extract project
-        run: unzip -oq Swadish_POS_5.4_Final_Source.zip -d SwadishAndroid
+      - name: Extract Android project
+        run: |
+          unzip -oq Swadish_POS_5.4.2_Receipt_Source.zip -d SwadishAndroid
+          test -f SwadishAndroid/settings.gradle
 
-      - uses: actions/setup-java@v5
+      - name: Setup Java
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -27,18 +30,30 @@ jobs:
       - name: Check Android SDK
         run: |
           if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
           fi
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
-        run: gradle -p SwadishAndroid assembleDebug
+      - name: Run billing tests
+        run: |
+          cd SwadishAndroid
+          node tests/logic.cjs
+          node tests/final.cjs
 
-      - uses: actions/upload-artifact@v4
+      - name: Build Android APK
+        run: |
+          cd SwadishAndroid
+          gradle --no-daemon clean assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: Swadish-5.4-APK
+          name: Swadish-POS-5.4.2-TEST
           path: SwadishAndroid/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
